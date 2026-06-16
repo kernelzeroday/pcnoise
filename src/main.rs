@@ -32,6 +32,10 @@ enum Commands {
         #[arg(short, long, default_value_t = 0.8)]
         volume: f32,
 
+        /// Seed for reproducible output (random if omitted)
+        #[arg(short, long)]
+        seed: Option<u64>,
+
         /// Write to WAV file instead of playing
         #[arg(short, long)]
         output: Option<String>,
@@ -181,10 +185,11 @@ fn main() {
         Commands::Play {
             sound,
             volume,
+            seed,
             output: output_path,
         } => {
             let volume = volume.clamp(0.0, 1.0);
-            let samples = sounds::render_sound(&sound, 44100.0);
+            let samples = sounds::render_sound(&sound, 44100.0, seed);
             if samples.is_empty() {
                 eprintln!("unknown sound: '{}'\n", sound);
                 eprintln!("available sounds:");
@@ -220,7 +225,7 @@ fn main() {
             println!("pcnoise — demo mode\n");
             for (name, cat, desc) in sounds::list_sounds() {
                 println!("▸ [{}] {} — {}", cat, name, desc);
-                let samples = sounds::render_sound(name, 44100.0);
+                let samples = sounds::render_sound(name, 44100.0, None);
                 play_samples(&samples, 0.8);
                 std::thread::sleep(std::time::Duration::from_millis(300));
             }
@@ -235,7 +240,7 @@ fn main() {
             let idx = rand::thread_rng().gen_range(0..all.len());
             let (name, cat, desc) = all[idx];
             println!("▸ [{}] {} — {}", cat, name, desc);
-            let samples = sounds::render_sound(name, 44100.0);
+            let samples = sounds::render_sound(name, 44100.0, None);
             play_samples(&samples, 0.8);
         }
         Commands::Scene {
@@ -302,7 +307,7 @@ fn main() {
             analyze::print_analysis(&result, &path);
 
             if let Some(ref sound_name) = compare {
-                let preset_samples = sounds::render_sound(sound_name, 44100.0);
+                let preset_samples = sounds::render_sound(sound_name, 44100.0, None);
                 if preset_samples.is_empty() {
                     eprintln!("\nunknown sound for comparison: '{}'", sound_name);
                 } else {

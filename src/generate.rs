@@ -14,7 +14,8 @@ pub fn generate(seed: u64, duration: f32, sample_rate: f32) -> Vec<f32> {
         let idx = rng.gen_range(0..all.len());
         let (name, _cat, _desc) = all[idx];
 
-        let samples = sounds::render_sound(name, sample_rate);
+        let sound_seed = rng.r#gen();
+        let samples = sounds::render_sound(name, sample_rate, Some(sound_seed));
         if samples.is_empty() { continue; }
 
         let start_time = rng.gen_range(0.0..duration * 0.6);

@@ -19,7 +19,7 @@ impl Scene {
         let mut buffer = AudioBuffer::new(sample_rate);
 
         for elem in self.elements {
-            let raw = sounds::render_sound(elem.sound_name, sample_rate);
+            let raw = sounds::render_sound(elem.sound_name, sample_rate, None);
             if raw.is_empty() { continue; }
 
             let pitched = if (elem.pitch - 1.0).abs() > 0.001 {

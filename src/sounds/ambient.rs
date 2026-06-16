@@ -3,7 +3,8 @@ use crate::dsp::effects::SchroederReverb;
 use crate::dsp::filter::{FilterMode, StateVariableFilter};
 use crate::dsp::oscillator::{Oscillator, Waveform};
 use crate::synth;
-use rand::Rng;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 
 pub static SOUNDS: &[SoundDef] = &[
     SoundDef { name: "server_room", category: "ambient", description: "Layered datacenter — fans, drives, status beeps", render: server_room },
@@ -12,48 +13,39 @@ pub static SOUNDS: &[SoundDef] = &[
     SoundDef { name: "void", category: "ambient", description: "Deep space ambient drone", render: void },
 ];
 
-fn server_room(sr: f32) -> Vec<f32> {
-    let duration = 8.0;
+fn server_room(sr: f32, seed: u64) -> Vec<f32> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let duration = rng.gen_range(6.0..10.0);
     let total = (sr * duration) as usize;
     let mut buf = vec![0.0; total];
-    let mut rng = rand::thread_rng();
 
-    // Layer 1: fan noise (broadband, lowpassed)
+    let fan_cutoff = rng.gen_range(1500.0..3000.0);
     let mut noise_osc = Oscillator::new(Waveform::WhiteNoise, 0.0, sr);
-    let mut fan_filter = StateVariableFilter::new(FilterMode::Lowpass, 2000.0, 0.1, sr);
+    let mut fan_filter = StateVariableFilter::new(FilterMode::Lowpass, fan_cutoff, rng.gen_range(0.05..0.2), sr);
 
-    // Layer 2: 60Hz mains hum
-    let mut hum = Oscillator::new(Waveform::Sine, 60.0, sr);
-    let mut hum2 = Oscillator::new(Waveform::Sine, 120.0, sr);
+    let mains = if rng.gen_range(0..2) == 0 { 60.0 } else { 50.0 };
+    let mut hum = Oscillator::new(Waveform::Sine, mains, sr);
+    let mut hum2 = Oscillator::new(Waveform::Sine, mains * 2.0, sr);
+    let hum_vol = rng.gen_range(0.02..0.06);
 
-    // Layer 3: sporadic drive clicks (pre-schedule them)
     let mut click_times: Vec<f32> = Vec::new();
-    let mut ct = rng.gen_range(0.5..2.0);
-    while ct < duration - 0.5 {
-        click_times.push(ct);
-        ct += rng.gen_range(0.5..3.0);
-    }
+    let mut ct = rng.gen_range(0.3..1.5);
+    while ct < duration - 0.5 { click_times.push(ct); ct += rng.gen_range(0.3..4.0); }
 
-    // Layer 4: rare status beeps
     let mut beep_times: Vec<(f32, f32)> = Vec::new();
-    let mut bt = rng.gen_range(1.0..3.0);
-    while bt < duration - 1.0 {
-        beep_times.push((bt, rng.gen_range(800.0..2000.0)));
-        bt += rng.gen_range(2.0..5.0);
-    }
+    let mut bt = rng.gen_range(0.5..2.5);
+    while bt < duration - 1.0 { beep_times.push((bt, rng.gen_range(600.0..2500.0))); bt += rng.gen_range(1.5..6.0); }
 
-    let mut click_filter = StateVariableFilter::new(FilterMode::Bandpass, 3500.0, 0.5, sr);
+    let click_freq = rng.gen_range(2500.0..5000.0);
+    let mut click_filter = StateVariableFilter::new(FilterMode::Bandpass, click_freq, rng.gen_range(0.3..0.7), sr);
+    let fan_vol = rng.gen_range(0.08..0.18);
 
     for i in 0..total {
         let t = i as f32 / sr;
 
-        // Fan noise
-        let fan = fan_filter.tick(noise_osc.tick()) * 0.12;
+        let fan = fan_filter.tick(noise_osc.tick()) * fan_vol;
+        let mains_out = hum.tick() * hum_vol + hum2.tick() * hum_vol * 0.5;
 
-        // Hum
-        let mains = hum.tick() * 0.04 + hum2.tick() * 0.02;
-
-        // Drive clicks
         let mut click = 0.0_f32;
         for &ct in &click_times {
             let dt = t - ct;
@@ -64,53 +56,52 @@ fn server_room(sr: f32) -> Vec<f32> {
             }
         }
 
-        // Status beeps
         let mut beep = 0.0_f32;
         for &(bt, freq) in &beep_times {
             let dt = t - bt;
             if dt >= 0.0 && dt < 0.06 {
                 let env = (1.0 - dt / 0.06).powf(1.5);
-                beep += synth::sine(freq * dt) * env * 0.08;
+                beep += synth::sine(freq * dt) * env * rng.gen_range(0.05..0.1);
             }
         }
 
         let env = if t < 0.5 { t / 0.5 } else if t > duration - 0.5 { ((duration - t) / 0.5).max(0.0) } else { 1.0 };
-        buf[i] = (fan + mains + click + beep) * env;
+        buf[i] = (fan + mains_out + click + beep) * env;
     }
 
     buf
 }
 
-fn tv_static(sr: f32) -> Vec<f32> {
-    let duration = 5.0;
+fn tv_static(sr: f32, seed: u64) -> Vec<f32> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let duration = rng.gen_range(3.0..7.0);
     let total = (sr * duration) as usize;
     let mut buf = vec![0.0; total];
-    let mut rng = rand::thread_rng();
     let mut noise = Oscillator::new(Waveform::WhiteNoise, 0.0, sr);
-    let mut filter = StateVariableFilter::new(FilterMode::Lowpass, 8000.0, 0.1, sr);
+    let base_cutoff = rng.gen_range(3000.0..6000.0);
+    let cutoff_mod = rng.gen_range(2000.0..5000.0);
+    let cutoff_rate = rng.gen_range(0.15..0.5);
+    let mut filter = StateVariableFilter::new(FilterMode::Lowpass, base_cutoff, 0.1, sr);
 
-    // Pre-schedule signal fragments
-    let mut fragments: Vec<(f32, f32, Vec<f32>)> = Vec::new(); // (start, duration, freqs)
-    let mut ft = rng.gen_range(0.5..1.5);
+    let mut fragments: Vec<(f32, f32, Vec<f32>)> = Vec::new();
+    let mut ft = rng.gen_range(0.3..1.5);
     while ft < duration - 1.0 {
-        let frag_dur = rng.gen_range(0.1..0.3);
-        let freqs: Vec<f32> = (0..rng.gen_range(2..5))
-            .map(|_| rng.gen_range(200.0..1500.0))
-            .collect();
+        let frag_dur = rng.gen_range(0.08..0.4);
+        let freqs: Vec<f32> = (0..rng.gen_range(2..6)).map(|_| rng.gen_range(150.0..2000.0)).collect();
         fragments.push((ft, frag_dur, freqs));
-        ft += rng.gen_range(0.8..2.5);
+        ft += rng.gen_range(0.5..3.0);
     }
+
+    let static_vol = rng.gen_range(0.15..0.35);
 
     for i in 0..total {
         let t = i as f32 / sr;
 
-        // Shifting filter cutoff (tuning through frequencies)
-        let cutoff = 4000.0 + 4000.0 * synth::sine(t * 0.3);
+        let cutoff = base_cutoff + cutoff_mod * synth::sine(t * cutoff_rate);
         filter.set_cutoff(cutoff);
 
-        let static_noise = filter.tick(noise.tick()) * 0.25;
+        let static_noise = filter.tick(noise.tick()) * static_vol;
 
-        // Signal fragments
         let mut signal = 0.0_f32;
         for (start, frag_dur, freqs) in &fragments {
             let dt = t - start;
@@ -129,47 +120,38 @@ fn tv_static(sr: f32) -> Vec<f32> {
     buf
 }
 
-fn interference(sr: f32) -> Vec<f32> {
-    let duration = 3.0;
+fn interference(sr: f32, seed: u64) -> Vec<f32> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let duration = rng.gen_range(2.0..4.0);
     let total = (sr * duration) as usize;
     let mut buf = vec![0.0; total];
-    let mut rng = rand::thread_rng();
 
-    // Mains buzz with harmonics
-    let mut mains: Vec<Oscillator> = (1..=6)
-        .map(|h| Oscillator::new(Waveform::Sine, 60.0 * h as f32, sr))
+    let mains_freq = if rng.gen_range(0..2) == 0 { 60.0 } else { 50.0 };
+    let num_harmonics = rng.gen_range(4..8);
+    let mut mains: Vec<Oscillator> = (1..=num_harmonics)
+        .map(|h| Oscillator::new(Waveform::Sine, mains_freq * h as f32, sr))
         .collect();
-    let harmonic_gains: [f32; 6] = [0.3, 0.2, 0.15, 0.1, 0.08, 0.05];
+    let harmonic_gains: Vec<f32> = (0..num_harmonics).map(|i| rng.gen_range(0.05..0.35) / (i as f32 + 1.0)).collect();
 
-    // Digital hash bursts (pre-schedule)
     let mut bursts: Vec<(f32, f32)> = Vec::new();
-    let mut bt = rng.gen_range(0.3..0.8);
-    while bt < duration - 0.3 {
-        bursts.push((bt, rng.gen_range(0.05..0.2)));
-        bt += rng.gen_range(0.3..1.0);
-    }
+    let mut bt = rng.gen_range(0.2..0.8);
+    while bt < duration - 0.3 { bursts.push((bt, rng.gen_range(0.03..0.25))); bt += rng.gen_range(0.2..1.2); }
 
     let mut hash_phase = 0.0_f32;
 
     for i in 0..total {
         let t = i as f32 / sr;
 
-        // Mains buzz
-        let buzz: f32 = mains
-            .iter_mut()
-            .zip(harmonic_gains.iter())
-            .map(|(osc, &gain)| osc.tick() * gain)
-            .sum();
+        let buzz: f32 = mains.iter_mut().zip(harmonic_gains.iter()).map(|(osc, &gain)| osc.tick() * gain).sum();
 
-        // Digital hash
         let mut hash = 0.0_f32;
         for &(start, dur) in &bursts {
             let dt = t - start;
             if dt >= 0.0 && dt < dur {
-                let freq = 400.0 + 3000.0 * ((dt * 200.0) as u32 as f32 * 0.001).fract();
+                let freq = rng.gen_range(300.0..4000.0);
                 hash_phase += freq / sr;
                 let env = (dt / 0.01).min(1.0) * ((dur - dt) / 0.01).min(1.0);
-                hash += synth::square(hash_phase) * env * 0.15;
+                hash += synth::square(hash_phase) * env * rng.gen_range(0.1..0.2);
             }
         }
 
@@ -180,54 +162,56 @@ fn interference(sr: f32) -> Vec<f32> {
     buf
 }
 
-fn void(sr: f32) -> Vec<f32> {
-    let duration = 8.0;
+fn void(sr: f32, seed: u64) -> Vec<f32> {
+    let mut rng = StdRng::seed_from_u64(seed);
+    let duration = rng.gen_range(6.0..12.0);
     let total = (sr * duration) as usize;
     let mut buf = vec![0.0; total];
-    let mut rng = rand::thread_rng();
 
-    // Deep drone
-    let mut drone = Oscillator::new(Waveform::Sine, 38.0, sr);
-    let mut lfo = Oscillator::new(Waveform::Sine, 0.15, sr);
+    let drone_freq = rng.gen_range(25.0..55.0);
+    let lfo_rate = rng.gen_range(0.08..0.25);
+    let lfo_depth = rng.gen_range(2.0..6.0);
+    let mut drone = Oscillator::new(Waveform::Sine, drone_freq, sr);
+    let mut lfo = Oscillator::new(Waveform::Sine, lfo_rate, sr);
 
-    // Filtered noise layer
+    let noise_cutoff = rng.gen_range(100.0..250.0);
     let mut noise = Oscillator::new(Waveform::WhiteNoise, 0.0, sr);
-    let mut noise_filter = StateVariableFilter::new(FilterMode::Lowpass, 150.0, 0.3, sr);
+    let mut noise_filter = StateVariableFilter::new(FilterMode::Lowpass, noise_cutoff, rng.gen_range(0.2..0.5), sr);
 
-    // Deep reverberant pings (rare)
-    let mut reverb = SchroederReverb::new(0.95, 0.3, 0.8, sr);
+    let room = rng.gen_range(0.9..0.98);
+    let mut reverb = SchroederReverb::new(room, rng.gen_range(0.2..0.4), rng.gen_range(0.7..0.9), sr);
+
     let mut ping_times: Vec<(f32, f32)> = Vec::new();
-    let mut pt = rng.gen_range(1.5..3.0);
-    while pt < duration - 2.0 {
-        ping_times.push((pt, rng.gen_range(400.0..800.0)));
-        pt += rng.gen_range(2.0..4.0);
-    }
+    let mut pt = rng.gen_range(1.0..3.0);
+    while pt < duration - 2.0 { ping_times.push((pt, rng.gen_range(300.0..1000.0))); pt += rng.gen_range(1.5..5.0); }
+
+    let drone_vol = rng.gen_range(0.2..0.4);
+    let noise_vol = rng.gen_range(0.05..0.12);
+    let fade_in = rng.gen_range(0.8..1.5);
+    let fade_out = rng.gen_range(1.0..2.0);
 
     for i in 0..total {
         let t = i as f32 / sr;
 
-        // LFO modulates drone pitch
         let lfo_val = lfo.tick();
-        drone.set_freq(38.0 + lfo_val * 4.0);
-        let drone_out = drone.tick() * 0.3;
+        drone.set_freq(drone_freq + lfo_val * lfo_depth);
+        let drone_out = drone.tick() * drone_vol;
 
-        // Filtered noise
-        let noise_out = noise_filter.tick(noise.tick()) * 0.08;
+        let noise_out = noise_filter.tick(noise.tick()) * noise_vol;
 
-        // Pings
         let mut ping = 0.0_f32;
         for &(pt, freq) in &ping_times {
             let dt = t - pt;
             if dt >= 0.0 && dt < 0.15 {
                 let env = (1.0 - dt / 0.15).powf(2.0);
-                ping += synth::sine(freq * dt) * env * 0.12;
+                ping += synth::sine(freq * dt) * env * rng.gen_range(0.08..0.15);
             }
         }
 
         let dry = drone_out + noise_out + ping;
         let wet = reverb.tick(dry);
 
-        let env = if t < 1.0 { t / 1.0 } else if t > duration - 1.5 { ((duration - t) / 1.5).max(0.0) } else { 1.0 };
+        let env = if t < fade_in { t / fade_in } else if t > duration - fade_out { ((duration - t) / fade_out).max(0.0) } else { 1.0 };
         buf[i] = wet * env;
     }
 

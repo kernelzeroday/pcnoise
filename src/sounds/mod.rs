@@ -8,7 +8,7 @@ pub struct SoundDef {
     pub name: &'static str,
     pub category: &'static str,
     pub description: &'static str,
-    pub render: fn(f32) -> Vec<f32>,
+    pub render: fn(f32, u64) -> Vec<f32>,
 }
 
 pub fn registry() -> Vec<&'static SoundDef> {
@@ -21,10 +21,14 @@ pub fn registry() -> Vec<&'static SoundDef> {
     all
 }
 
-pub fn render_sound(name: &str, sample_rate: f32) -> Vec<f32> {
+pub fn render_sound(name: &str, sample_rate: f32, seed: Option<u64>) -> Vec<f32> {
+    let seed = seed.unwrap_or_else(|| {
+        use rand::Rng;
+        rand::thread_rng().r#gen()
+    });
     for def in registry() {
         if def.name == name {
-            return (def.render)(sample_rate);
+            return (def.render)(sample_rate, seed);
         }
     }
     vec![]
@@ -35,11 +39,4 @@ pub fn list_sounds() -> Vec<(&'static str, &'static str, &'static str)> {
         .iter()
         .map(|d| (d.name, d.category, d.description))
         .collect()
-}
-
-pub fn _list_categories() -> Vec<&'static str> {
-    let mut cats: Vec<&'static str> = registry().iter().map(|d| d.category).collect();
-    cats.sort();
-    cats.dedup();
-    cats
 }
