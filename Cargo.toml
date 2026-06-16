@@ -1,0 +1,11 @@
+[package]
+name = "pcnoise"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+cpal = "0.15"
+clap = { version = "4", features = ["derive"] }
+rand = "0.8"
+rustfft = "6"
+symphonia = { version = "0.5", features = ["mp3", "wav", "ogg", "aac"] }
